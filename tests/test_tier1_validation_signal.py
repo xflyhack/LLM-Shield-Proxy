@@ -1,13 +1,12 @@
 """Structural validation on Tier 1 matches is a SIGNAL, never a redaction gate.
 
 The corpus below documents the precision cost of the fail-safe boundary: the native
-patterns match something in 17 of 22 ordinary business strings (77.3%, 18 spans).
+patterns match something in 16 of 22 ordinary business strings (72.7%, 17 spans).
 Those results are deliberately retained because issuer tables and checksums cannot
 prove a card-shaped value is non-PII.
 
-Likewise, a bare 12--15 digit value can be an international telephone number written
-without a leading plus. Punctuation is not an enforcement boundary, so native PHONE
-matches are never dropped by structural classification either.
+PHONE candidates are restricted to mainland China mobile formats. Unlike card
+checksums, that policy is enforced by the PHONE pattern itself.
 
 The false positives are deliberate and are NOT a bug to be optimised away:
 
@@ -98,8 +97,8 @@ def test_over_redaction_rate_on_ordinary_business_text(engine):
         if hits:
             dirty += 1
             spans += len(hits)
-    assert dirty == 17, f"documented corpus result changed: {dirty}/{len(NON_PII)} strings"
-    assert spans == 18, f"documented corpus result changed: {spans} spans"
+    assert dirty == 16, f"documented corpus result changed: {dirty}/{len(NON_PII)} strings"
+    assert spans == 17, f"documented corpus result changed: {spans} spans"
 
 
 @pytest.mark.parametrize("value,why", MUST_REDACT)
@@ -114,32 +113,17 @@ def test_coverage_floor_every_card_shape_is_still_redacted(engine, value, why):
 
 @pytest.mark.parametrize(
     "value",
-    ["555-0199", "555-123-4567", "+1 555 123 4567", "(555) 123-4567", "5551234567"],
+    ["13800138000", "138 0013 8000", "138-0013-8000", "+86 13800138000", "0086 13800138000"],
 )
-def test_real_phone_numbers_are_untouched_by_the_bare_run_rule(engine, value):
-    text = f"Call the desk on {value} before noon."
+def test_mainland_china_mobile_formats_are_detected(engine, value):
+    text = f"请联系 {value}。"
     hits = _spans_over(engine, text, value)
-    assert hits, f"{value} stopped being detected"
+    assert any(entity == "PHONE" for entity, _ in hits), value
 
 
-@pytest.mark.parametrize(
-    "value,description",
-    [
-        ("442079460123", "UK country code and London number without a leading plus"),
-        ("8613800138000", "China country code and mobile number without a leading plus"),
-    ],
-)
-def test_bare_international_phone_number_is_never_dropped(engine, value, description):
-    """Negative control: punctuation is not proof that a number is non-phone."""
-    keep, confidence = classify_tier1_match("PHONE", value)
-    assert keep is True, description
-    assert confidence == "medium"
-
-    text = f"Call the international desk on {value} before noon."
-    hits = _spans_over(engine, text, value)
-    assert any(entity == "PHONE" for entity, _ in hits), (
-        f"{value} ({description}) escaped the real PHONE detection boundary: {hits}"
-    )
+@pytest.mark.parametrize("value", ["555-123-4567", "1234567890", "order13800138000", "user_13800138000"])
+def test_non_mainland_phone_shapes_are_not_detected(engine, value):
+    assert not any(entity == "PHONE" for entity, _ in engine.detect_spans(f"value {value}")), value
 
 
 @pytest.mark.parametrize("value", ["914-27-6083", "456-78-9012", "123-45-6789"])
@@ -223,8 +207,12 @@ def test_validation_fails_closed_when_it_raises(engine, monkeypatch):
 
 def test_unknown_entity_types_are_passed_through_unchanged():
     assert classify_tier1_match("EMAIL", "someone@example.com")[0] is True
-    assert classify_tier1_match("IP_ADDRESS", "192.168.1.1")[0] is True
     assert classify_tier1_match("GITHUB_PAT", "ghp_x" * 8)[0] is True
+
+
+def test_ip_structural_classification_is_not_the_redaction_policy():
+    # IP exemption is applied by PIIEngine before spans are emitted.
+    assert classify_tier1_match("IP_ADDRESS", "192.168.1.1")[0] is True
 
 
 def test_slack_token_fixture_is_detected(engine):

@@ -70,8 +70,8 @@ def test_pii_tier1_structured_redaction():
 
     sample_text = (
         "User info: email john.doe@acme.org, SSN 123-45-6789, "
-        "phone 555-123-4567, credit card 4532-1234-5678-9012, "
-        "IP 192.168.1.1, API Key sk-1234567890abcdef1234567890abcdef"
+        "phone 138 0013 8000, credit card 4532-1234-5678-9012, "
+        "IP 1.2.3.4, API Key sk-1234567890abcdef1234567890abcdef"
     )
 
     redacted = engine.redact_text(sample_text, vault)
@@ -85,9 +85,46 @@ def test_pii_tier1_structured_redaction():
 
     assert "john.doe@acme.org" not in redacted
     assert "123-45-6789" not in redacted
+    assert "1.2.3.4" not in redacted
 
     rehydrated = vault.rehydrate(redacted)
     assert rehydrated == sample_text
+
+
+@pytest.mark.parametrize("phone", [
+    "13800138000", "16600138000", "19900138000",
+    "138 0013 8000", "138-0013-8000",
+    "+86 13800138000", "+8613800138000",
+    "0086 13800138000", "008613800138000",
+    "+86 138-0013-8000", "0086 138 0013 8000",
+])
+def test_mainland_mobile_vault_round_trip(phone):
+    engine = PIIEngine(enable_tier2=False, enable_tier3=False)
+    vault = Vault(synthetic=False)
+    text = f"电话{phone}结束; count = 42"
+    assert engine.detect_spans(text) == [(2, 2 + len(phone), "PHONE", phone)]
+    redacted = engine.redact_text(text, vault)
+    assert redacted == "电话[PHONE_1]结束; count = 42"
+    assert vault.rehydrate(redacted) == text
+
+
+def test_mobile_does_not_swallow_following_numeric_argument():
+    engine = PIIEngine(enable_tier2=False, enable_tier3=False)
+    vault = Vault(synthetic=False)
+    text = "mobile = 13800138000 4"
+    redacted = engine.redact_text(text, vault)
+    assert redacted == "mobile = [PHONE_1] 4"
+    assert vault.rehydrate(redacted) == text
+
+
+@pytest.mark.parametrize("value", [
+    "1234567", "1234567890", "23456789012", "555-123-4567",
+    "order13800138000", "user_13800138000_backup", "13800138000x",
+    "12313800138000999", "1 3 8 0 0 1 3 8 0 0 0", "138 0013-8000",
+])
+def test_non_mobile_values_have_no_phone_span(value):
+    engine = PIIEngine(enable_tier2=False, enable_tier3=False)
+    assert not any(span[2] == "PHONE" for span in engine.detect_spans(f"value = {value};"))
 
 
 def test_pii_tier1_github_pat_redaction():

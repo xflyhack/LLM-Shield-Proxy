@@ -260,10 +260,10 @@ def test_mixed_cjk_latin_multi_entity_dense_sentence():
 
     assert "john.doe@hospital.org" not in redacted
     assert "555-44-3333" not in redacted
-    assert "192.168.1.1" not in redacted
+    assert "192.168.1.1" in redacted  # Private IPs are explicitly exempt.
     assert "[EMAIL_1]" in redacted
     assert "[SSN_1]" in redacted
-    assert "[IP_ADDRESS_1]" in redacted
+    assert "[IP_ADDRESS_" not in redacted
 
 
 # ---------------------------------------------------------------------------

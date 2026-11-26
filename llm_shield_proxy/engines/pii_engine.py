@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import html
+import ipaddress
 import logging
 import math
 import os
@@ -37,6 +38,51 @@ except ImportError:
     re2 = None
 
 logger = logging.getLogger(__name__)
+
+
+# Explicit exemptions supplement ipaddress's non-global address classification.
+SYSTEM_NETWORKS = tuple(map(ipaddress.ip_network, [
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "192.0.2.0/24",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+    "224.0.0.0/4", "240.0.0.0/4",
+    "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
+    "2001:db8::/32", "3fff::/20",
+]))
+
+PUBLIC_WHITELIST = frozenset(map(ipaddress.ip_address, [
+    # Known system services.
+    "168.63.129.16", "169.254.169.254", "169.254.169.253",
+    "100.100.100.200", "192.0.0.9", "192.0.0.10",
+    # Google and Cloudflare DNS.
+    "8.8.8.8", "8.8.4.4", "2001:4860:4860::8888", "2001:4860:4860::8844",
+    "1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3",
+    "2606:4700:4700::1111", "2606:4700:4700::1001",
+    # China DNS.
+    "223.5.5.5", "223.6.6.6", "119.29.29.29", "180.76.76.76",
+    "114.114.114.114", "114.114.115.115",
+    # Other public DNS.
+    "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220",
+    "94.140.14.14", "94.140.15.15",
+]))
+
+
+def should_mask_ip(ip: str) -> bool:
+    """Mask only global IPs outside the known public-service exemptions."""
+    try:
+        addr = ipaddress.ip_address(ip.strip())
+    except ValueError:
+        return False
+
+    if isinstance(addr, ipaddress.IPv6Address):
+        addr = addr.ipv4_mapped or addr
+    if addr in PUBLIC_WHITELIST:
+        return False
+    if any(addr in net for net in SYSTEM_NETWORKS):
+        return False
+    if not addr.is_global or addr.is_multicast:
+        return False
+    return True
 
 
 @dataclass
@@ -240,9 +286,21 @@ TIER1_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     )),
     (
         "PHONE",
+        # The former broad international/NANP rule is intentionally retained in this
+        # comment for an easy rollback. It matched arbitrary 7--16 digit fragments and
+        # caused substantial false positives in code and identifiers:
+        # re.compile(
+        #     _ASCII_LEFT_BOUNDARY
+        #     + r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[.\s]?" + _DASH
+        #     + r"?(?:\d{3}[.\s]?" + _DASH + r"?)?\d{4}"
+        #     + _ASCII_RIGHT_BOUNDARY
+        # ),
+        # Only mainland China mobile numbers are now candidates. Separators are allowed
+        # only between the standard 3-4-4 groups, not between arbitrary digits.
         re.compile(
             _ASCII_LEFT_BOUNDARY
-            + r"(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[.\s]?" + _DASH + r"?(?:\d{3}[.\s]?" + _DASH + r"?)?\d{4}"
+            + r"(?:(?:\+86|0086)[ ]?)?"
+            + r"1[3-9][0-9](?:[0-9]{8}| [0-9]{4} [0-9]{4}|-[0-9]{4}-[0-9]{4})"
             + _ASCII_RIGHT_BOUNDARY
         ),
     ),
@@ -905,6 +963,8 @@ class PIIEngine:
                 for offset, segment in scan_segments:
                     for match in pattern.finditer(segment):
                         matched_text = match.group(0)
+                        if entity_type == "IP_ADDRESS" and not should_mask_ip(matched_text):
+                            continue
                         # classify_tier1_match is deliberately NOT called here.
                         raw_spans.append(
                             (offset + match.start(), offset + match.end(), entity_type, matched_text)
@@ -918,6 +978,8 @@ class PIIEngine:
                     folded_segment = folded[offset:offset + len(segment)]
                     for entity_type, pattern in active_profile.tier1_patterns:
                         for match in pattern.finditer(folded_segment):
+                            if entity_type == "IP_ADDRESS" and not should_mask_ip(match.group(0)):
+                                continue
                             start = offset + match.start()
                             end = offset + match.end()
                             raw_spans.append((start, end, entity_type, text[start:end]))
@@ -1103,7 +1165,9 @@ class PIIEngine:
         # A span that ends on a digit while the run continues is a partial match.
         completed: List[Tuple[int, int, str, str]] = []
         for index, (start, end, entity_type, matched_text) in enumerate(non_overlapping):
-            if end > start and text[end - 1].isdigit():
+            # PHONE now has a complete, fixed-length match; extending it would swallow
+            # an unrelated numeric argument after the mobile number (e.g. "... 42").
+            if entity_type != "PHONE" and end > start and text[end - 1].isdigit():
                 limit = non_overlapping[index + 1][0] if index + 1 < len(non_overlapping) else len(text)
                 grown = _extend_span_over_digit_run(text, end, limit)
                 if grown != end:
