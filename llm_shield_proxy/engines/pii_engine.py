@@ -295,12 +295,12 @@ TIER1_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
         #     + r"?(?:\d{3}[.\s]?" + _DASH + r"?)?\d{4}"
         #     + _ASCII_RIGHT_BOUNDARY
         # ),
-        # Only mainland China mobile numbers are now candidates. Separators are allowed
-        # only between the standard 3-4-4 groups, not between arbitrary digits.
+        # Only mainland China mobile numbers are now candidates. Spaces and tabs may
+        # separate digits; hyphens are accepted only in the conventional 3-4-4 form.
         re.compile(
             _ASCII_LEFT_BOUNDARY
-            + r"(?:(?:\+86|0086)[ ]?)?"
-            + r"1[3-9][0-9](?:[0-9]{8}| [0-9]{4} [0-9]{4}|-[0-9]{4}-[0-9]{4})"
+            + r"(?:(?:\+86|0086)[ \t]*)?"
+            + r"(?:1[ \t]*[3-9](?:[ \t]*[0-9]){9}|1[3-9][0-9]-[0-9]{4}-[0-9]{4})"
             + _ASCII_RIGHT_BOUNDARY
         ),
     ),

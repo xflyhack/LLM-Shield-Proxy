@@ -97,6 +97,10 @@ def test_pii_tier1_structured_redaction():
     "+86 13800138000", "+8613800138000",
     "0086 13800138000", "008613800138000",
     "+86 138-0013-8000", "0086 138 0013 8000",
+    "185 14018 744", "1851401 8744", "1 8 5 1 4 0 1 8 7 4 4",
+    "+86 185 14018 744", "0086 1851401 8744",
+    "+86\t1\t8\t5\t1\t4\t0\t1\t8\t7\t4\t4",
+    "0086 1 8 5 1 4 0 1 8 7 4 4",
 ])
 def test_mainland_mobile_vault_round_trip(phone):
     engine = PIIEngine(enable_tier2=False, enable_tier3=False)
@@ -120,7 +124,9 @@ def test_mobile_does_not_swallow_following_numeric_argument():
 @pytest.mark.parametrize("value", [
     "1234567", "1234567890", "23456789012", "555-123-4567",
     "order13800138000", "user_13800138000_backup", "13800138000x",
-    "12313800138000999", "1 3 8 0 0 1 3 8 0 0 0", "138 0013-8000",
+    "12313800138000999", "138 0013-8000",
+    "185\n14018 744", "1 8 5 1 4 0 1 8 7 4", "185140187444",
+    "order1851401 8744", "185 14018 744_backup",
 ])
 def test_non_mobile_values_have_no_phone_span(value):
     engine = PIIEngine(enable_tier2=False, enable_tier3=False)
